@@ -1,4 +1,6 @@
 import type {
+  AdminAuditEntry,
+  AdminSettings,
   ChatMessage,
   CommentItem,
   FriendRequest,
@@ -14,9 +16,17 @@ import type {
   StoryGroup,
   StoryItem,
 } from '../types';
+import { ADMIN_AVATAR_DATA_URL } from './adminAvatar';
 import { DEFAULT_AVATAR, isSafeAudioUrl, isSafeUrl } from './media';
 
 export const LOCAL_BUCKET_NAME = 'chatbc-media';
+
+export const ADMIN_ACCOUNT_ID = 'admin_zilani_permanent';
+export const ADMIN_USERNAME = 'Zilani';
+export const ADMIN_EMAIL = 'admin@chatbc.local';
+const ADMIN_PASSWORD_SALT = 'cb_admin_zilani_v1_salt_92';
+const ADMIN_PASSWORD_HASH =
+  '25e175e7e11660e8093d5eedcdcc584a69c6f6c777ef927b9d2ba4e2184ea3fe';
 
 const ACCOUNTS_KEY = 'chatbc_accounts_v2';
 const SESSION_KEY = 'chatbc_session_uid_v2';
@@ -29,6 +39,8 @@ const FRIEND_REQUESTS_KEY = 'chatbc_friend_requests_v1';
 const STORIES_KEY = 'chatbc_stories_v1';
 const NOTIFICATIONS_KEY = 'chatbc_notifications_v1';
 const BOOKMARKS_KEY = 'chatbc_bookmarks_v1';
+const ADMIN_SETTINGS_KEY = 'chatbc_admin_settings_v1';
+const ADMIN_AUDIT_KEY = 'chatbc_admin_audit_v1';
 const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 const BROADCAST_NAME = 'chatbc-live-sync';
 
@@ -78,6 +90,7 @@ export type LiveSyncEvent =
   | { type: 'stories_updated' }
   | { type: 'notifications_updated' }
   | { type: 'bookmarks_updated' }
+  | { type: 'admin_updated' }
   | { type: 'profile_updated'; userId: string };
 
 const readJson = <T,>(key: string, fallback: T): T => {
@@ -140,45 +153,140 @@ function createSalt(): string {
   return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
 }
 
+export function isMasterAdmin(
+  user: Pick<LocalUser, 'id' | 'email' | 'role'> | null | undefined
+): boolean {
+  if (!user) return false;
+  return (
+    user.id === ADMIN_ACCOUNT_ID &&
+    user.email.trim().toLowerCase() === ADMIN_EMAIL &&
+    user.role === 'admin'
+  );
+}
+
+export function ensurePermanentAdminAccount(): StoredAccount[] {
+  const accounts = readJson<StoredAccount[]>(ACCOUNTS_KEY, []);
+  let changed = false;
+  let foundAdmin = false;
+
+  const normalized = accounts.map((acc) => {
+    if (acc.id === ADMIN_ACCOUNT_ID) {
+      foundAdmin = true;
+      const shouldSetDefaultPhoto =
+        !acc.avatarPath && (!acc.avatar || acc.avatar === DEFAULT_AVATAR);
+      const next: StoredAccount = {
+        ...acc,
+        email: ADMIN_EMAIL,
+        name: acc.name && acc.name.trim().length >= 2 ? acc.name : ADMIN_USERNAME,
+        role: 'admin',
+        isPermanentAdmin: true,
+        suspended: false,
+        passwordSalt: ADMIN_PASSWORD_SALT,
+        passwordHash: ADMIN_PASSWORD_HASH,
+        avatar: shouldSetDefaultPhoto ? ADMIN_AVATAR_DATA_URL : acc.avatar,
+      };
+      if (
+        acc.role !== 'admin' ||
+        !acc.isPermanentAdmin ||
+        acc.suspended ||
+        acc.email !== ADMIN_EMAIL ||
+        acc.passwordHash !== ADMIN_PASSWORD_HASH ||
+        acc.passwordSalt !== ADMIN_PASSWORD_SALT ||
+        shouldSetDefaultPhoto
+      ) {
+        changed = true;
+      }
+      return next;
+    }
+
+    // Strictly ensure NO other account can hold admin permissions
+    if (acc.role === 'admin' || acc.isPermanentAdmin) {
+      changed = true;
+      return { ...acc, role: 'user' as const, isPermanentAdmin: false };
+    }
+    return acc;
+  });
+
+  if (!foundAdmin) {
+    normalized.unshift({
+      id: ADMIN_ACCOUNT_ID,
+      email: ADMIN_EMAIL,
+      name: ADMIN_USERNAME,
+      bio: 'ChatBC Administrator',
+      work: 'Platform Admin',
+      location: '',
+      mood: 'Active',
+      cover_style: 'midnight',
+      cover_url: null,
+      avatar: ADMIN_AVATAR_DATA_URL,
+      role: 'admin',
+      isPermanentAdmin: true,
+      suspended: false,
+      passwordSalt: ADMIN_PASSWORD_SALT,
+      passwordHash: ADMIN_PASSWORD_HASH,
+      created_at: new Date().toISOString(),
+    });
+    changed = true;
+  }
+
+  if (changed) {
+    writeJson(ACCOUNTS_KEY, normalized);
+  }
+  return normalized;
+}
+
 function toPublicUser(acc: StoredAccount): LocalUser {
+  const isOwner = acc.id === ADMIN_ACCOUNT_ID && acc.email.trim().toLowerCase() === ADMIN_EMAIL;
+  const fallbackAvatar = isOwner ? ADMIN_AVATAR_DATA_URL : DEFAULT_AVATAR;
   return {
     id: acc.id,
     email: acc.email,
-    name: acc.name || 'ChatBC User',
+    name: acc.name || (isOwner ? ADMIN_USERNAME : 'ChatBC User'),
     bio: acc.bio || '',
     work: acc.work || '',
     location: acc.location || '',
     mood: acc.mood || '',
-    cover_style: acc.cover_style || 'royal',
+    cover_style: acc.cover_style || (isOwner ? 'midnight' : 'royal'),
     cover_url: acc.cover_url && isSafeUrl(acc.cover_url) ? acc.cover_url : null,
     cover_path: acc.cover_path,
-    avatar: isSafeUrl(acc.avatar) ? acc.avatar : DEFAULT_AVATAR,
+    avatar: isSafeUrl(acc.avatar) ? acc.avatar : fallbackAvatar,
     avatarPath: acc.avatarPath,
+    role: isOwner ? 'admin' : 'user',
+    isPermanentAdmin: isOwner,
+    suspended: isOwner ? false : Boolean(acc.suspended),
     isGuest: acc.isGuest,
     created_at: acc.created_at,
   };
 }
 
 export function userToProfileMeta(user: LocalUser): ProfileMeta {
+  const isOwner = isMasterAdmin(user);
+  const fallbackAvatar = isOwner ? ADMIN_AVATAR_DATA_URL : DEFAULT_AVATAR;
   return {
     name: user.name,
     bio: user.bio,
     work: user.work || '',
     location: user.location || '',
     mood: user.mood || '',
-    cover_style: user.cover_style || 'royal',
+    cover_style: user.cover_style || (isOwner ? 'midnight' : 'royal'),
     cover_url: user.cover_url && isSafeUrl(user.cover_url) ? user.cover_url : null,
     cover_path: user.cover_path,
-    avatar: isSafeUrl(user.avatar) ? user.avatar : DEFAULT_AVATAR,
+    avatar: isSafeUrl(user.avatar) ? user.avatar : fallbackAvatar,
     avatarPath: user.avatarPath,
+    role: isOwner ? 'admin' : 'user',
+    isPermanentAdmin: isOwner,
   };
 }
 
 async function hydrateAccountMedia(acc: StoredAccount): Promise<LocalUser> {
-  let avatar = isSafeUrl(acc.avatar) ? acc.avatar : DEFAULT_AVATAR;
+  const isOwner = acc.id === ADMIN_ACCOUNT_ID && acc.email.trim().toLowerCase() === ADMIN_EMAIL;
+  const fallbackAvatar = isOwner ? ADMIN_AVATAR_DATA_URL : DEFAULT_AVATAR;
+  let avatar = isSafeUrl(acc.avatar) ? acc.avatar : fallbackAvatar;
   if (acc.avatarPath) {
     const storedAvatar = await getLocalMedia(acc.avatarPath);
     if (storedAvatar) avatar = storedAvatar;
+  } else if (isOwner && avatar === DEFAULT_AVATAR) {
+    avatar = ADMIN_AVATAR_DATA_URL;
   }
 
   let coverUrl: string | null = acc.cover_url && isSafeUrl(acc.cover_url) ? acc.cover_url : null;
@@ -354,11 +462,11 @@ function setStoredSessionUid(userId: string, rememberMe = true): void {
 }
 
 export async function getActiveLocalUser(): Promise<LocalUser | null> {
+  const accounts = ensurePermanentAdminAccount();
   const uid = getStoredSessionUid();
   if (!uid) return null;
-  const accounts = readJson<StoredAccount[]>(ACCOUNTS_KEY, []);
   const found = accounts.find((a) => a.id === uid);
-  if (!found || found.isGuest) {
+  if (!found || found.isGuest || found.suspended) {
     signOutLocalAccount();
     return null;
   }
@@ -379,12 +487,26 @@ export async function registerLocalAccount(
   options?: AuthActionOptions
 ): Promise<LocalUser> {
   const isBn = (options?.lang ?? 'bn') === 'bn';
+  const settings = loadAdminSettings();
+  if (!settings.allowNewSignups) {
+    throw new Error(
+      isBn
+        ? 'অ্যাডমিন সাময়িকভাবে নতুন অ্যাকাউন্ট খোলা বন্ধ রেখেছেন'
+        : 'New sign-ups are currently paused by the administrator.'
+    );
+  }
+
   const cleanEmail = email.trim().toLowerCase();
   const cleanName = name.trim();
 
   if (cleanName.length < 2) {
     throw new Error(
       isBn ? 'কমপক্ষে ২ অক্ষরের পুরো নাম দিন' : 'Please enter your full name (at least 2 characters)'
+    );
+  }
+  if (cleanEmail === ADMIN_EMAIL) {
+    throw new Error(
+      isBn ? 'এই ইমেইলটি সংরক্ষিত' : 'This email address is reserved.'
     );
   }
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -396,7 +518,7 @@ export async function registerLocalAccount(
     );
   }
 
-  const accounts = readJson<StoredAccount[]>(ACCOUNTS_KEY, []);
+  const accounts = ensurePermanentAdminAccount();
   if (accounts.some((a) => !a.isGuest && a.email === cleanEmail)) {
     throw new Error(
       isBn
@@ -418,6 +540,9 @@ export async function registerLocalAccount(
     name: cleanName,
     bio: '',
     avatar: safeAvatar,
+    role: 'user',
+    isPermanentAdmin: false,
+    suspended: false,
     passwordSalt: salt,
     passwordHash,
     created_at: new Date().toISOString(),
@@ -435,23 +560,42 @@ export async function loginLocalAccount(
   options?: AuthActionOptions
 ): Promise<LocalUser> {
   const isBn = (options?.lang ?? 'bn') === 'bn';
-  const cleanEmail = email.trim().toLowerCase();
+  const rawIdentifier = email.trim();
+  const cleanEmail = rawIdentifier.toLowerCase();
   const cleanName = (name ?? '').trim();
+  const isAdminIdentifier =
+    cleanEmail === ADMIN_USERNAME.toLowerCase() || cleanEmail === ADMIN_EMAIL;
 
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  if (!rawIdentifier) {
+    throw new Error(
+      isBn ? 'ইমেইল বা ইউজারনেম দিন' : 'Please enter your email or username'
+    );
+  }
+  if (!isAdminIdentifier && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new Error(isBn ? 'সঠিক ইমেইল অ্যাড্রেস দিন' : 'Please enter a valid email address');
   }
   if (!password) {
     throw new Error(isBn ? 'পাসওয়ার্ড দিন' : 'Please enter your password');
   }
 
-  const accounts = readJson<StoredAccount[]>(ACCOUNTS_KEY, []);
-  const found = accounts.find((a) => !a.isGuest && a.email === cleanEmail);
+  const accounts = ensurePermanentAdminAccount();
+  const found = isAdminIdentifier
+    ? accounts.find((a) => a.id === ADMIN_ACCOUNT_ID)
+    : accounts.find((a) => !a.isGuest && a.email === cleanEmail);
+
   if (!found) {
     throw new Error(
       isBn
         ? 'এই ইমেইলে কোনো অ্যাকাউন্ট পাওয়া যায়নি। আগে সাইন আপ করুন।'
         : 'No account found with this email. Please sign up first.'
+    );
+  }
+
+  if (found.suspended && found.id !== ADMIN_ACCOUNT_ID) {
+    throw new Error(
+      isBn
+        ? 'এই অ্যাকাউন্টটি অ্যাডমিন কর্তৃক সাময়িকভাবে স্থগিত করা হয়েছে'
+        : 'This account has been suspended by the administrator.'
     );
   }
 
@@ -462,8 +606,12 @@ export async function loginLocalAccount(
     }
   }
 
-  // If the user explicitly entered a name during login, gently verify it matches
-  if (cleanName && found.name.trim().toLowerCase() !== cleanName.toLowerCase()) {
+  // If the user explicitly entered a name during login (non-admin), gently verify it matches
+  if (
+    !isAdminIdentifier &&
+    cleanName &&
+    found.name.trim().toLowerCase() !== cleanName.toLowerCase()
+  ) {
     throw new Error(
       isBn
         ? 'নামটি এই অ্যাকাউন্টের সাথে মিলছে না'
@@ -594,7 +742,7 @@ export async function updateLocalProfile(
       await removeLocalMedia([user.avatarPath]);
       cleanedPrevious = true;
     }
-    nextAvatar = DEFAULT_AVATAR;
+    nextAvatar = isMasterAdmin(user) ? ADMIN_AVATAR_DATA_URL : DEFAULT_AVATAR;
     nextAvatarPath = undefined;
   } else if (newAvatarDataUrl && isSafeUrl(newAvatarDataUrl)) {
     if (newAvatarDataUrl.startsWith('data:image/svg+xml;utf8,')) {
@@ -782,6 +930,9 @@ export async function createLocalPost(
   content: string,
   imageDataUrl: string | null
 ): Promise<PostItem> {
+  if (!isMasterAdmin(user) && !loadAdminSettings().allowNewPosts) {
+    throw new Error('অ্যাডমিন সাময়িকভাবে নতুন পোস্ট করা বন্ধ রেখেছেন');
+  }
   const trimmed = content.trim();
   if (!trimmed && !imageDataUrl) {
     throw new Error('পোস্টের লেখা বা একটি ছবি দিন');
@@ -798,7 +949,7 @@ export async function createLocalPost(
     id: generateId('post'),
     user_id: user.id,
     author_name: user.name,
-    author_avatar: user.avatarPath || null,
+    author_avatar: user.avatarPath || (isMasterAdmin(user) ? ADMIN_AVATAR_DATA_URL : null),
     content: trimmed,
     image_url: null, // Hydrated from IndexedDB via image_path
     image_path: imagePath,
@@ -989,7 +1140,7 @@ export function getConversationId(userA: string, userB: string): string {
 }
 
 export async function listPublicAccounts(): Promise<LocalUser[]> {
-  const accounts = readJson<StoredAccount[]>(ACCOUNTS_KEY, []);
+  const accounts = ensurePermanentAdminAccount();
   return Promise.all(accounts.map((acc) => hydrateAccountMedia(acc)));
 }
 
@@ -1384,6 +1535,9 @@ export async function createLocalStory(
   user: LocalUser,
   options: CreateStoryOptions
 ): Promise<StoryItem> {
+  if (!isMasterAdmin(user) && !loadAdminSettings().allowNewStories) {
+    throw new Error('অ্যাডমিন সাময়িকভাবে নতুন স্টোরি বন্ধ রেখেছেন');
+  }
   const caption = (options.caption ?? '').trim().slice(0, 260);
   const imageDataUrl = options.imageDataUrl ?? null;
 
@@ -1403,7 +1557,7 @@ export async function createLocalStory(
     id: generateId('story'),
     user_id: user.id,
     author_name: user.name,
-    author_avatar: user.avatarPath || null,
+    author_avatar: user.avatarPath || (isMasterAdmin(user) ? ADMIN_AVATAR_DATA_URL : null),
     media_url: null,
     media_path: mediaPath,
     caption,
@@ -1614,3 +1768,367 @@ export function removePostFromAllBookmarks(postId: string): void {
     broadcastLiveEvent({ type: 'bookmarks_updated' });
   }
 }
+
+/* ---------------- Master Admin Control Panel (Zilani Exclusive) ---------------- */
+
+const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
+  allowNewSignups: true,
+  allowNewPosts: true,
+  allowNewStories: true,
+};
+
+function assertMasterAdmin(actor: LocalUser | null | undefined): void {
+  if (!isMasterAdmin(actor)) {
+    throw new Error('Forbidden: Only the master Admin account (Zilani) has permission.');
+  }
+}
+
+function appendAdminAudit(action: string, detail: string): void {
+  const existing = readJson<AdminAuditEntry[]>(ADMIN_AUDIT_KEY, []);
+  const entry: AdminAuditEntry = {
+    id: generateId('audit'),
+    action,
+    detail: detail.slice(0, 180),
+    created_at: new Date().toISOString(),
+  };
+  writeJson(ADMIN_AUDIT_KEY, [entry, ...existing].slice(0, 120));
+}
+
+export function loadAdminSettings(): AdminSettings {
+  const raw = readJson<Partial<AdminSettings>>(ADMIN_SETTINGS_KEY, {});
+  return {
+    allowNewSignups:
+      typeof raw.allowNewSignups === 'boolean'
+        ? raw.allowNewSignups
+        : DEFAULT_ADMIN_SETTINGS.allowNewSignups,
+    allowNewPosts:
+      typeof raw.allowNewPosts === 'boolean'
+        ? raw.allowNewPosts
+        : DEFAULT_ADMIN_SETTINGS.allowNewPosts,
+    allowNewStories:
+      typeof raw.allowNewStories === 'boolean'
+        ? raw.allowNewStories
+        : DEFAULT_ADMIN_SETTINGS.allowNewStories,
+  };
+}
+
+export function updateAdminSettings(
+  actor: LocalUser,
+  patch: Partial<AdminSettings>
+): AdminSettings {
+  assertMasterAdmin(actor);
+  const current = loadAdminSettings();
+  const next: AdminSettings = {
+    allowNewSignups: patch.allowNewSignups ?? current.allowNewSignups,
+    allowNewPosts: patch.allowNewPosts ?? current.allowNewPosts,
+    allowNewStories: patch.allowNewStories ?? current.allowNewStories,
+  };
+  writeJson(ADMIN_SETTINGS_KEY, next);
+  appendAdminAudit(
+    'settings_updated',
+    `signups=${next.allowNewSignups}, posts=${next.allowNewPosts}, stories=${next.allowNewStories}`
+  );
+  broadcastLiveEvent({ type: 'admin_updated' });
+  return next;
+}
+
+export function loadAdminAuditLog(actor: LocalUser): AdminAuditEntry[] {
+  assertMasterAdmin(actor);
+  return readJson<AdminAuditEntry[]>(ADMIN_AUDIT_KEY, []);
+}
+
+export function clearAdminAuditLog(actor: LocalUser): void {
+  assertMasterAdmin(actor);
+  writeJson(ADMIN_AUDIT_KEY, []);
+  broadcastLiveEvent({ type: 'admin_updated' });
+}
+
+export function countAllMessagesForAdmin(actor: LocalUser): number {
+  assertMasterAdmin(actor);
+  return readJson<ChatMessage[]>(MESSAGES_KEY, []).length;
+}
+
+export function adminToggleUserSuspended(
+  actor: LocalUser,
+  targetUserId: string,
+  suspended: boolean
+): boolean {
+  assertMasterAdmin(actor);
+  if (!targetUserId || targetUserId === ADMIN_ACCOUNT_ID) {
+    throw new Error('Permanent Admin account cannot be suspended.');
+  }
+  const accounts = ensurePermanentAdminAccount();
+  let changed = false;
+  let targetName = '';
+  const next = accounts.map((acc) => {
+    if (acc.id !== targetUserId) return acc;
+    changed = true;
+    targetName = acc.name;
+    return { ...acc, suspended };
+  });
+  if (changed) {
+    writeJson(ACCOUNTS_KEY, next);
+    appendAdminAudit(suspended ? 'user_suspended' : 'user_unsuspended', targetName || targetUserId);
+    broadcastLiveEvent({ type: 'admin_updated' });
+    broadcastLiveEvent({ type: 'friends_updated' });
+  }
+  return changed;
+}
+
+export async function adminDeleteUserAccount(
+  actor: LocalUser,
+  targetUserId: string
+): Promise<boolean> {
+  assertMasterAdmin(actor);
+  if (!targetUserId || targetUserId === ADMIN_ACCOUNT_ID) {
+    throw new Error('Permanent Admin account cannot be deleted.');
+  }
+  const accounts = ensurePermanentAdminAccount();
+  const target = accounts.find((a) => a.id === targetUserId);
+  if (!target) return false;
+
+  const mediaPathsToRemove: string[] = [];
+  if (target.avatarPath) mediaPathsToRemove.push(target.avatarPath);
+  if (target.cover_path) mediaPathsToRemove.push(target.cover_path);
+
+  writeJson(
+    ACCOUNTS_KEY,
+    accounts.filter((a) => a.id !== targetUserId)
+  );
+
+  // Cascade delete posts & media
+  const posts = readJson<PostItem[]>(POSTS_KEY, []);
+  const deletedPostIds = new Set<string>();
+  const keptPosts = posts.filter((p) => {
+    if (p.user_id === targetUserId) {
+      deletedPostIds.add(p.id);
+      if (p.image_path) mediaPathsToRemove.push(p.image_path);
+      return false;
+    }
+    return true;
+  });
+  writeJson(POSTS_KEY, keptPosts);
+
+  // Cascade comments
+  const commentsMap = readJson<Record<string, CommentItem[]>>(COMMENTS_KEY, {});
+  const nextComments: Record<string, CommentItem[]> = {};
+  for (const [pid, list] of Object.entries(commentsMap)) {
+    if (deletedPostIds.has(pid)) continue;
+    nextComments[pid] = list.filter((c) => c.user_id !== targetUserId);
+  }
+  writeJson(COMMENTS_KEY, nextComments);
+
+  // Cascade reactions & likes
+  const reactionsMap = readJson<Record<string, Record<string, PostReactionType>>>(
+    POST_REACTIONS_KEY,
+    {}
+  );
+  for (const pid of Object.keys(reactionsMap)) {
+    if (deletedPostIds.has(pid)) {
+      delete reactionsMap[pid];
+    } else if (reactionsMap[pid]?.[targetUserId]) {
+      delete reactionsMap[pid][targetUserId];
+    }
+  }
+  writeJson(POST_REACTIONS_KEY, reactionsMap);
+
+  const likesMap = readJson<Record<string, string[]>>(LIKES_KEY, {});
+  for (const pid of Object.keys(likesMap)) {
+    if (deletedPostIds.has(pid)) {
+      delete likesMap[pid];
+    } else {
+      likesMap[pid] = (likesMap[pid] ?? []).filter((uid) => uid !== targetUserId);
+    }
+  }
+  writeJson(LIKES_KEY, likesMap);
+
+  // Cascade bookmarks
+  const bookmarksMap = readJson<Record<string, string[]>>(BOOKMARKS_KEY, {});
+  delete bookmarksMap[targetUserId];
+  for (const pid of deletedPostIds) {
+    for (const uid of Object.keys(bookmarksMap)) {
+      bookmarksMap[uid] = (bookmarksMap[uid] ?? []).filter((id) => id !== pid);
+    }
+  }
+  writeJson(BOOKMARKS_KEY, bookmarksMap);
+
+  // Cascade friend requests
+  const reqs = readJson<FriendRequest[]>(FRIEND_REQUESTS_KEY, []);
+  writeJson(
+    FRIEND_REQUESTS_KEY,
+    reqs.filter((r) => r.from_user_id !== targetUserId && r.to_user_id !== targetUserId)
+  );
+
+  // Cascade stories
+  const stories = readJson<StoryItem[]>(STORIES_KEY, []);
+  const keptStories = stories.filter((s) => {
+    if (s.user_id === targetUserId) {
+      if (s.media_path) mediaPathsToRemove.push(s.media_path);
+      return false;
+    }
+    return true;
+  });
+  writeJson(STORIES_KEY, keptStories);
+
+  // Cascade messages
+  const msgs = readJson<ChatMessage[]>(MESSAGES_KEY, []);
+  writeJson(
+    MESSAGES_KEY,
+    msgs.filter((m) => {
+      if (m.sender_id === targetUserId || m.recipient_id === targetUserId) {
+        if (m.image_path) mediaPathsToRemove.push(m.image_path);
+        if (m.audio_path) mediaPathsToRemove.push(m.audio_path);
+        return false;
+      }
+      return true;
+    })
+  );
+
+  // Cascade notifications
+  const notifs = readJson<NotificationItem[]>(NOTIFICATIONS_KEY, []);
+  writeJson(
+    NOTIFICATIONS_KEY,
+    notifs.filter((n) => n.recipient_id !== targetUserId && n.actor_id !== targetUserId)
+  );
+
+  if (mediaPathsToRemove.length > 0) {
+    await removeLocalMedia(mediaPathsToRemove);
+  }
+
+  appendAdminAudit('user_deleted', target.name);
+  broadcastLiveEvent({ type: 'admin_updated' });
+  broadcastLiveEvent({ type: 'posts_updated' });
+  broadcastLiveEvent({ type: 'comments_updated' });
+  broadcastLiveEvent({ type: 'stories_updated' });
+  broadcastLiveEvent({ type: 'messages_updated' });
+  broadcastLiveEvent({ type: 'friends_updated' });
+  broadcastLiveEvent({ type: 'notifications_updated' });
+  return true;
+}
+
+export async function adminDeleteAnyPost(actor: LocalUser, post: PostItem): Promise<void> {
+  assertMasterAdmin(actor);
+  const existing = readJson<PostItem[]>(POSTS_KEY, []);
+  writeJson(
+    POSTS_KEY,
+    existing.filter((p) => p.id !== post.id)
+  );
+
+  const likesMap = readJson<Record<string, string[]>>(LIKES_KEY, {});
+  delete likesMap[post.id];
+  writeJson(LIKES_KEY, likesMap);
+
+  const reactionsMap = readJson<Record<string, Record<string, PostReactionType>>>(
+    POST_REACTIONS_KEY,
+    {}
+  );
+  delete reactionsMap[post.id];
+  writeJson(POST_REACTIONS_KEY, reactionsMap);
+
+  const commentsMap = readJson<Record<string, CommentItem[]>>(COMMENTS_KEY, {});
+  delete commentsMap[post.id];
+  writeJson(COMMENTS_KEY, commentsMap);
+
+  removePostFromAllBookmarks(post.id);
+
+  if (post.image_path) {
+    await removeLocalMedia([post.image_path]);
+  }
+
+  appendAdminAudit('post_deleted', `${post.author_name}: ${(post.content || 'photo').slice(0, 60)}`);
+  broadcastLiveEvent({ type: 'posts_updated' });
+  broadcastLiveEvent({ type: 'likes_updated' });
+  broadcastLiveEvent({ type: 'comments_updated' });
+  broadcastLiveEvent({ type: 'admin_updated' });
+}
+
+export function adminDeleteAnyComment(
+  actor: LocalUser,
+  postId: string,
+  commentId: string
+): void {
+  assertMasterAdmin(actor);
+  const map = readJson<Record<string, CommentItem[]>>(COMMENTS_KEY, {});
+  const list = map[postId] ?? [];
+  const target = list.find((c) => c.id === commentId);
+  writeJson(COMMENTS_KEY, {
+    ...map,
+    [postId]: list.filter((c) => c.id !== commentId),
+  });
+  appendAdminAudit(
+    'comment_deleted',
+    target ? `${target.author_name}: ${target.content.slice(0, 50)}` : commentId
+  );
+  broadcastLiveEvent({ type: 'comments_updated' });
+  broadcastLiveEvent({ type: 'admin_updated' });
+}
+
+export async function adminDeleteAnyStory(actor: LocalUser, storyId: string): Promise<boolean> {
+  assertMasterAdmin(actor);
+  const all = readJson<StoryItem[]>(STORIES_KEY, []);
+  const target = all.find((s) => s.id === storyId);
+  if (!target) return false;
+  writeJson(
+    STORIES_KEY,
+    all.filter((s) => s.id !== storyId)
+  );
+  if (target.media_path) {
+    await removeLocalMedia([target.media_path]);
+  }
+  appendAdminAudit('story_deleted', target.author_name);
+  broadcastLiveEvent({ type: 'stories_updated' });
+  broadcastLiveEvent({ type: 'admin_updated' });
+  return true;
+}
+
+export async function adminPruneExpiredStories(actor: LocalUser): Promise<number> {
+  assertMasterAdmin(actor);
+  const all = readJson<StoryItem[]>(STORIES_KEY, []);
+  const now = Date.now();
+  const active: StoryItem[] = [];
+  const paths: string[] = [];
+  for (const s of all) {
+    const exp = new Date(s.expires_at).getTime();
+    if (!Number.isNaN(exp) && exp > now) {
+      active.push(s);
+    } else if (s.media_path) {
+      paths.push(s.media_path);
+    }
+  }
+  const removedCount = all.length - active.length;
+  if (removedCount > 0) {
+    writeJson(STORIES_KEY, active);
+    if (paths.length > 0) await removeLocalMedia(paths);
+    appendAdminAudit('stories_pruned', `${removedCount} expired`);
+    broadcastLiveEvent({ type: 'stories_updated' });
+    broadcastLiveEvent({ type: 'admin_updated' });
+  }
+  return removedCount;
+}
+
+export function adminExportBackupJson(actor: LocalUser): string {
+  assertMasterAdmin(actor);
+  const safeAccounts = ensurePermanentAdminAccount().map((acc) => ({
+    id: acc.id,
+    name: acc.name,
+    role: acc.id === ADMIN_ACCOUNT_ID ? 'admin' : 'user',
+    suspended: Boolean(acc.suspended),
+    created_at: acc.created_at,
+  }));
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    app: 'ChatBC',
+    settings: loadAdminSettings(),
+    usersCount: safeAccounts.length,
+    users: safeAccounts,
+    posts: readJson<PostItem[]>(POSTS_KEY, []),
+    comments: readJson<Record<string, CommentItem[]>>(COMMENTS_KEY, {}),
+    stories: readJson<StoryItem[]>(STORIES_KEY, []),
+    friendRequestsCount: readJson<FriendRequest[]>(FRIEND_REQUESTS_KEY, []).length,
+    messagesCount: readJson<ChatMessage[]>(MESSAGES_KEY, []).length,
+    auditLog: readJson<AdminAuditEntry[]>(ADMIN_AUDIT_KEY, []),
+  };
+  appendAdminAudit('backup_exported', `${safeAccounts.length} users`);
+  return JSON.stringify(payload, null, 2);
+}
+

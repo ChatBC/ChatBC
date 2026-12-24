@@ -135,7 +135,12 @@ export function AuthScreen({
       return;
     }
 
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    const isAdminUser =
+      !isSignUp &&
+      (cleanEmail.toLowerCase() === 'zilani' ||
+        cleanEmail.toLowerCase() === 'admin@chatbc.local');
+
+    if (!isAdminUser && (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))) {
       setLocalError(
         lang === 'bn' ? 'সঠিক ইমেইল অ্যাড্রেস দিন' : 'Please enter a valid email address'
       );
@@ -305,14 +310,15 @@ export function AuthScreen({
                     aria-hidden="true"
                   />
                   <input
-                    type="email"
+                    type={isSignUp ? 'email' : 'text'}
+                    inputMode="email"
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
                       clearErrors();
                     }}
-                    placeholder={t.emailPlaceholder}
-                    autoComplete="email"
+                    placeholder={isSignUp ? t.emailPlaceholder : t.loginIdentifierPlaceholder}
+                    autoComplete={isSignUp ? 'email' : 'username'}
                     required
                     className="w-full min-h-[46px] pl-10 pr-4 bg-[#F5F6F7] dark:bg-slate-800 border border-[#D0D3D8] dark:border-slate-700 rounded-xl text-sm text-[#050505] dark:text-slate-100 placeholder:text-[#65676B] dark:placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:border-[#1877F2] transition-colors"
                   />

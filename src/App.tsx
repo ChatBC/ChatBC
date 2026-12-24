@@ -9,9 +9,11 @@ import {
   MessageSquareText,
   PenSquare,
   RefreshCw,
+  ShieldCheck,
   UserCircle,
   X,
 } from 'lucide-react';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthScreen, type AuthSubmitPayload } from './components/AuthScreen';
 import { AvatarPickerModal } from './components/AvatarPickerModal';
 import { CallModal } from './components/CallModal';
@@ -37,7 +39,16 @@ import { POST_REACTION_MAP } from './lib/postReactions';
 import {
   acceptFriendRequest,
   addLocalComment,
+  adminDeleteAnyComment,
+  adminDeleteAnyPost,
+  adminDeleteAnyStory,
+  adminDeleteUserAccount,
+  adminExportBackupJson,
+  adminPruneExpiredStories,
+  adminToggleUserSuspended,
   cancelFriendRequest,
+  clearAdminAuditLog,
+  countAllMessagesForAdmin,
   createLocalNotification,
   createLocalPost,
   createLocalStory,
@@ -50,8 +61,11 @@ import {
   getFriendIdsForUser,
   getFriendshipRelation,
   groupStoriesByUser,
+  isMasterAdmin,
   listPublicAccounts,
   loadActiveStories,
+  loadAdminAuditLog,
+  loadAdminSettings,
   loadAllFriendRequests,
   loadFriendRequestsForUser,
   loadLocalCommentsMap,
@@ -76,11 +90,14 @@ import {
   toggleLocalBookmark,
   toggleLocalMessageReaction,
   unfriendPeer,
+  updateAdminSettings,
   updateLocalProfile,
   userToProfileMeta,
   type SendMessageOptions,
 } from './lib/localStore';
 import type {
+  AdminAuditEntry,
+  AdminSettings,
   AppTab,
   AuthMode,
   ChatMessage,
@@ -147,6 +164,9 @@ export default function App() {
 
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
   const [activeCall, setActiveCall] = useState<{ peer: LocalUser } | null>(null);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
+  const [adminAuditLog, setAdminAuditLog] = useState<AdminAuditEntry[]>([]);
+  const [adminTotalMessages, setAdminTotalMessages] = useState(0);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -191,6 +211,12 @@ export default function App() {
         setAccounts(nextAccounts);
         setStories(nextStories);
         setNotifications(nextNotifs);
+        const activeUser = await getActiveLocalUser();
+        if (activeUser && isMasterAdmin(activeUser)) {
+          setAdminSettings(loadAdminSettings());
+          setAdminAuditLog(loadAdminAuditLog(activeUser));
+          setAdminTotalMessages(countAllMessagesForAdmin(activeUser));
+        }
         if (manual) showToast(t.feedUpdated);
       } finally {
         setSyncing(false);
@@ -243,6 +269,29 @@ export default function App() {
         setFriendRequests(loadFriendRequestsForUser(currentUserId));
         setAllFriendRequests(loadAllFriendRequests());
         setAccounts(await listPublicAccounts());
+      } else if (event.type === 'admin_updated') {
+        const [nextPosts, nextComments, nextAccounts, nextStories] = await Promise.all([
+          loadLocalPosts(),
+          loadLocalCommentsMap(),
+          listPublicAccounts(),
+          loadActiveStories(),
+        ]);
+        setPosts(nextPosts);
+        setCommentsMap(nextComments);
+        setAccounts(nextAccounts);
+        setStories(nextStories);
+        setFriendRequests(loadFriendRequestsForUser(currentUserId));
+        setAllFriendRequests(loadAllFriendRequests());
+        const activeUser = await getActiveLocalUser();
+        if (activeUser && isMasterAdmin(activeUser)) {
+          setAdminSettings(loadAdminSettings());
+          setAdminAuditLog(loadAdminAuditLog(activeUser));
+          setAdminTotalMessages(countAllMessagesForAdmin(activeUser));
+        } else if (activeUser && activeUser.suspended) {
+          signOutLocalAccount();
+          setCurrentUser(null);
+          setActiveTab('feed');
+        }
       } else if (event.type === 'profile_updated') {
         const [nextPosts, nextComments, nextAccounts, nextStories, nextNotifs] = await Promise.all([
           loadLocalPosts(),
@@ -386,6 +435,8 @@ export default function App() {
     setFeedFilter('all');
     setActiveCall(null);
     setAvatarPickerOpen(false);
+    setAdminAuditLog([]);
+    setAdminTotalMessages(0);
     showToast(t.toastLoggedOut);
   };
 
@@ -902,6 +953,137 @@ export default function App() {
     setStoryViewerIndex(null);
   }, []);
 
+  const isAdmin = isMasterAdmin(currentUser);
+  const safeActiveTab: AppTab = !isAdmin && activeTab === 'admin' ? 'feed' : activeTab;
+
+  const syncAdminMetrics = useCallback(
+    (actor: LocalUser | null) => {
+      if (!actor || !isMasterAdmin(actor)) return;
+      setAdminSettings(loadAdminSettings());
+      setAdminAuditLog(loadAdminAuditLog(actor));
+      setAdminTotalMessages(countAllMessagesForAdmin(actor));
+    },
+    []
+  );
+
+  const handleAdminToggleSuspended = (targetUserId: string, suspended: boolean) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      adminToggleUserSuspended(currentUser, targetUserId, suspended);
+      refreshFeedData(false, currentUser.id);
+      syncAdminMetrics(currentUser);
+      showToast(suspended ? t.adminToastSuspended : t.adminToastUnsuspended);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminDeleteUser = async (targetUserId: string) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      await adminDeleteUserAccount(currentUser, targetUserId);
+      await refreshFeedData(false, currentUser.id);
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastUserDeleted);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminDeletePost = async (post: PostItem) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      await adminDeleteAnyPost(currentUser, post);
+      await refreshFeedData(false, currentUser.id);
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastPostDeleted);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminDeleteStory = async (storyId: string) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      await adminDeleteAnyStory(currentUser, storyId);
+      setStories(await loadActiveStories());
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastStoryDeleted);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminPruneStories = async () => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      const removed = await adminPruneExpiredStories(currentUser);
+      setStories(await loadActiveStories());
+      syncAdminMetrics(currentUser);
+      showToast(`${removed} ${t.adminToastStoriesPruned}`);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminDeleteComment = (postId: string, commentId: string) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      adminDeleteAnyComment(currentUser, postId, commentId);
+      setCommentsMap((prev) => ({
+        ...prev,
+        [postId]: (prev[postId] ?? []).filter((c) => c.id !== commentId),
+      }));
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastCommentDeleted);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminUpdateSettings = (patch: Partial<AdminSettings>) => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      const updated = updateAdminSettings(currentUser, patch);
+      setAdminSettings(updated);
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastSettingsSaved);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminExportBackup = () => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      const json = adminExportBackupJson(currentUser);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `chatbc-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      syncAdminMetrics(currentUser);
+      showToast(t.adminToastBackupExported);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
+  const handleAdminClearAudit = () => {
+    if (!currentUser || !isAdmin) return;
+    try {
+      clearAdminAuditLog(currentUser);
+      setAdminAuditLog([]);
+      showToast(t.adminToastAuditCleared);
+    } catch {
+      showToast(t.adminActionFailed);
+    }
+  };
+
   const profile = useMemo(
     () => (currentUser ? userToProfileMeta(currentUser) : null),
     [currentUser]
@@ -1108,13 +1290,27 @@ export default function App() {
               type="button"
               onClick={handleOpenMyProfile}
               className={`min-h-[40px] px-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'profile'
+                safeActiveTab === 'profile'
                   ? 'border-[#1877F2] text-[#1877F2]'
                   : 'border-transparent text-[#65676B] dark:text-slate-400 hover:text-[#050505] dark:hover:text-slate-100'
               }`}
             >
               {t.navProfile}
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('admin')}
+                className={`min-h-[40px] px-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  safeActiveTab === 'admin'
+                    ? 'border-[#1877F2] text-[#1877F2]'
+                    : 'border-transparent text-[#65676B] dark:text-slate-400 hover:text-[#050505] dark:hover:text-slate-100'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>{t.navAdminShort}</span>
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1164,7 +1360,37 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-20 md:pb-8">
-        {activeTab === 'messenger' ? (
+        {safeActiveTab === 'admin' && isAdmin ? (
+          <AdminPanel
+            currentUser={currentUser}
+            accounts={accounts}
+            posts={posts}
+            stories={stories}
+            commentsMap={commentsMap}
+            totalMessages={adminTotalMessages}
+            friendRequestsCount={allFriendRequests.length}
+            settings={adminSettings}
+            auditLog={adminAuditLog}
+            lang={lang}
+            t={t}
+            onRefresh={() => refreshFeedData(true, currentUser.id)}
+            onOpenProfile={handleOpenProfile}
+            onMessageUser={(uid) => {
+              setSelectedPeerId(uid);
+              setActiveTab('messenger');
+            }}
+            onToggleUserSuspended={handleAdminToggleSuspended}
+            onDeleteUser={handleAdminDeleteUser}
+            onDeletePost={handleAdminDeletePost}
+            onDeleteStory={handleAdminDeleteStory}
+            onPruneStories={handleAdminPruneStories}
+            onDeleteComment={handleAdminDeleteComment}
+            onUpdateSettings={handleAdminUpdateSettings}
+            onExportBackup={handleAdminExportBackup}
+            onClearAudit={handleAdminClearAudit}
+            onOpenImage={(url, alt) => setLightbox({ url, alt })}
+          />
+        ) : safeActiveTab === 'messenger' ? (
           <MessengerView
             currentUser={currentUser}
             accounts={accounts}
@@ -1242,7 +1468,7 @@ export default function App() {
                     type="button"
                     onClick={handleOpenMyProfile}
                     className={`w-full min-h-[42px] px-3 rounded-xl text-sm font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${
-                      activeTab === 'profile'
+                      safeActiveTab === 'profile'
                         ? 'bg-[#E7F3FF] dark:bg-blue-950/50 text-[#1877F2] dark:text-blue-400'
                         : 'text-[#050505] dark:text-slate-200 hover:bg-[#F0F2F5] dark:hover:bg-slate-800'
                     }`}
@@ -1250,6 +1476,20 @@ export default function App() {
                     <UserCircle className="w-4 h-4" aria-hidden="true" />
                     {t.navProfile}
                   </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('admin')}
+                      className={`w-full min-h-[42px] px-3 rounded-xl text-sm font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${
+                        safeActiveTab === 'admin'
+                          ? 'bg-[#E7F3FF] dark:bg-blue-950/50 text-[#1877F2] dark:text-blue-400'
+                          : 'text-[#050505] dark:text-slate-200 hover:bg-[#F0F2F5] dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                      {t.navAdmin}
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -1529,6 +1769,7 @@ export default function App() {
                     onDeletePost={handleDeletePost}
                     onOpenImage={(url, alt) => setLightbox({ url, alt })}
                     onOpenProfile={handleOpenProfile}
+                    onOpenAdminPanel={isAdmin ? () => setActiveTab('admin') : undefined}
                   />
                 )
               )}
@@ -1579,12 +1820,12 @@ export default function App() {
         aria-label={t.primaryNavLabel}
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-[#E4E6EB] dark:border-slate-800 pb-safe transition-colors"
       >
-        <div className="grid grid-cols-3 h-14 items-center">
+        <div className={isAdmin ? 'cb-mobile-nav-4' : 'grid grid-cols-3 h-14 items-center'}>
           <button
             type="button"
             onClick={() => setActiveTab('feed')}
             className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-              activeTab === 'feed' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
+              safeActiveTab === 'feed' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
             }`}
           >
             <Home className="w-5 h-5" aria-hidden="true" />
@@ -1595,7 +1836,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab('messenger')}
             className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-              activeTab === 'messenger' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
+              safeActiveTab === 'messenger' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
             }`}
           >
             <span className="relative">
@@ -1613,12 +1854,25 @@ export default function App() {
             type="button"
             onClick={handleOpenMyProfile}
             className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-              activeTab === 'profile' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
+              safeActiveTab === 'profile' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
             }`}
           >
             <UserCircle className="w-5 h-5" aria-hidden="true" />
             <span>{t.navProfile}</span>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                safeActiveTab === 'admin' ? 'text-[#1877F2]' : 'text-[#65676B] dark:text-slate-400'
+              }`}
+            >
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+              <span>{t.navAdminShort}</span>
+            </button>
+          )}
         </div>
       </nav>
 

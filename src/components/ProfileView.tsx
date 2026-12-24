@@ -13,6 +13,7 @@ import {
   Pencil,
   PenSquare,
   Search,
+  ShieldCheck,
   Sparkles,
   UserMinus,
   UserPlus,
@@ -78,6 +79,7 @@ interface ProfileViewProps {
   onDeletePost: (post: PostItem) => void;
   onOpenImage: (url: string, alt: string) => void;
   onOpenProfile?: (userId: string) => void;
+  onOpenAdminPanel?: () => void;
 }
 
 export function ProfileView({
@@ -120,6 +122,7 @@ export function ProfileView({
   onDeletePost,
   onOpenImage,
   onOpenProfile,
+  onOpenAdminPanel,
 }: ProfileViewProps) {
   const isOwnProfile = viewingUserId === currentUserId;
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
@@ -268,9 +271,17 @@ export function ProfileView({
               </button>
             )}
             <div className="min-w-0 flex-1 space-y-1 pt-8">
-              <h1 className="text-lg sm:text-xl font-bold text-[#050505] dark:text-slate-100 truncate">
-                {profile.name}
-              </h1>
+              <div className="cb-profile-name-row">
+                <h1 className="text-lg sm:text-xl font-bold text-[#050505] dark:text-slate-100 truncate">
+                  {profile.name}
+                </h1>
+                {(profile.role === 'admin' || profile.isPermanentAdmin) && (
+                  <span className="cb-admin-name-badge">
+                    <ShieldCheck size={12} aria-hidden="true" />
+                    {t.adminBadge}
+                  </span>
+                )}
+              </div>
               <p className="text-xs font-medium text-[#65676B] dark:text-slate-400 truncate">
                 {profile.mood || t.profileMemberTag}
               </p>
@@ -347,6 +358,16 @@ export function ProfileView({
                 <Pencil className="w-4 h-4" aria-hidden="true" />
                 {t.editProfile}
               </button>
+              {onOpenAdminPanel && (
+                <button
+                  type="button"
+                  onClick={onOpenAdminPanel}
+                  className="cb-admin-entry-btn"
+                >
+                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                  {t.navAdmin}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onLogout}

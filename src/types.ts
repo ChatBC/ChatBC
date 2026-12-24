@@ -1,5 +1,7 @@
 export type Language = 'bn' | 'en';
 
+export type UserRole = 'user' | 'admin';
+
 export interface LocalUser {
   id: string;
   email: string;
@@ -13,6 +15,9 @@ export interface LocalUser {
   cover_path?: string;
   avatar: string;
   avatarPath?: string;
+  role?: UserRole;
+  isPermanentAdmin?: boolean;
+  suspended?: boolean;
   isGuest?: boolean;
   created_at: string;
 }
@@ -28,6 +33,8 @@ export interface ProfileMeta {
   cover_path?: string;
   avatar: string;
   avatarPath?: string;
+  role?: UserRole;
+  isPermanentAdmin?: boolean;
 }
 
 export interface CommentItem {
@@ -155,6 +162,19 @@ export interface StoryGroup {
 }
 
 export type AuthMode = 'signin' | 'signup';
-export type AppTab = 'feed' | 'messenger' | 'profile';
+export type AppTab = 'feed' | 'messenger' | 'profile' | 'admin';
 export type FeedFilter = 'all' | 'mine' | 'saved';
 export type ProfileTab = 'posts' | 'saved' | 'friends' | 'about';
+
+export interface AdminSettings {
+  allowNewSignups: boolean;
+  allowNewPosts: boolean;
+  allowNewStories: boolean;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  action: string;
+  detail: string;
+  created_at: string;
+}

@@ -149,6 +149,22 @@ async function startServer() {
     }
   });
 
+  app.get('/api/admin/overview', requireAuth, async (req: AuthRequest, res) => {
+    const allowedAdminEmail = (process.env['ADMIN_EMAIL'] ?? '').trim().toLowerCase();
+    const userEmail = (req.user?.email ?? '').trim().toLowerCase();
+    if (!allowedAdminEmail || userEmail !== allowedAdminEmail) {
+      res.status(403).json({ error: 'Forbidden: Admin permission required.' });
+      return;
+    }
+    try {
+      const rows = await listPostsWithAuthors();
+      res.json({ totalPosts: rows.length });
+    } catch (error) {
+      console.error('Failed to load admin overview:', error);
+      res.status(500).json({ error: 'Unable to load overview right now.' });
+    }
+  });
+
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

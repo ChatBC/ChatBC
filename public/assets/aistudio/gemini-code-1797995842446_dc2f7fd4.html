@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SmsLite.Com - All Fixed (Supabase Auth + Storage Cleanup)</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['"Hind Siliguri"', '"Inter"', 'sans-serif'] },
+          colors: {
+            fbBlue: '#1877F2',
+            fbBlueHover: '#166FE5',
+            fbBg: '#F0F2F5',
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    * { -webkit-tap-highlight-color: transparent; outline: none; box-sizing: border-box; }
+    body { font-family: 'Hind Siliguri', 'Inter', sans-serif; background-color: #d8dadf; margin: 0; color: #050505; }
+    .post-shadow { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+  </style>
+</head>
+<body class="flex justify-center min-h-screen">
+  <div id="appContainer" class="w-full max-w-[480px] min-h-screen bg-fbBg flex flex-col relative shadow-2xl overflow-x-hidden border-x border-gray-300">
+
+    <!-- AUTH SCREEN -->
+    <div id="authScreen" class="flex-1 flex flex-col justify-between bg-white px-6 py-8 min-h-screen">
+      <div class="flex items-center justify-between w-full">
+        <div class="flex items-center gap-1.5 text-fbBlue font-semibold text-xs">
+          <i class="fa-solid fa-comment-sms text-sm"></i>
+          <span>SmsLite.Com</span>
+        </div>
+        <span id="syncBadge" class="text-[10px] px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 font-semibold">Checking...</span>
+      </div>
+
+      <div class="flex flex-col items-center mt-6">
+        <div class="w-16 h-16 rounded-2xl bg-fbBlue flex items-center justify-center text-white text-3xl shadow-lg mb-3">
+          <i class="fa-solid fa-comment-sms"></i>
+        </div>
+        <h1 class="text-3xl font-bold text-fbBlue">SmsLite.Com</h1>
+        <p class="text-xs text-gray-500 mt-1">Supabase Auth • User-Folder Media • Auto Cleanup</p>
+      </div>
+
+      <div class="w-full my-auto space-y-3 pt-4">
+        <div class="flex rounded-xl bg-gray-100 p-1 text-xs font-semibold">
+          <button id="modeSignInBtn" type="button" onclick="setAuthMode('signin')" class="flex-1 py-2 rounded-lg bg-white text-fbBlue shadow-xs cursor-pointer">লগইন</button>
+          <button id="modeSignUpBtn" type="button" onclick="setAuthMode('signup')" class="flex-1 py-2 rounded-lg text-gray-600 cursor-pointer">সাইন আপ</button>
+        </div>
+
+        <input id="authName" type="text" placeholder="আপনার নাম (সাইন আপের জন্য)" class="hidden w-full px-4 py-3 bg-[#F5F6F7] border border-gray-300 rounded-xl text-sm" />
+        <input id="authEmail" type="email" autocomplete="email" placeholder="ইমেইল অ্যাড্রেস" class="w-full px-4 py-3 bg-[#F5F6F7] border border-gray-300 rounded-xl text-sm" />
+        <input id="authPassword" type="password" autocomplete="current-password" placeholder="পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" class="w-full px-4 py-3 bg-[#F5F6F7] border border-gray-300 rounded-xl text-sm" />
+
+        <button id="authSubmitBtn" type="button" onclick="handleAuthSubmit()" class="w-full py-3 bg-fbBlue hover:bg-fbBlueHover text-white rounded-xl text-sm font-semibold cursor-pointer">
+          লগইন করুন
+        </button>
+
+        <details class="rounded-xl border border-gray-200 p-3 text-xs bg-gray-50">
+          <summary class="font-semibold text-gray-700 cursor-pointer">Supabase কনফিগ (Runtime Override)</summary>
+          <div class="mt-2.5 space-y-2">
+            <input id="cfgUrl" type="url" placeholder="https://xxxx.supabase.co" class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs" />
+            <input id="cfgKey" type="password" placeholder="Supabase anon public key" class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs" />
+            <input id="cfgBucket" type="text" placeholder="smslite-media" class="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs" />
+            <div class="flex gap-2">
+              <button type="button" onclick="applyRuntimeConfig()" class="flex-1 py-2 bg-fbBlue text-white rounded-lg font-semibold cursor-pointer">Connect</button>
+              <button type="button" onclick="clearRuntimeConfig()" class="px-3 py-2 bg-gray-200 text-gray-800 rounded-lg font-semibold cursor-pointer">Reset</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="text-center text-[11px] text-gray-400">SmsLite • All Fixed Build</div>
+    </div>
+
+    <!-- MAIN APP -->
+    <div id="mainApp" class="flex-1 flex flex-col hidden bg-fbBg min-h-screen">
+      <header class="sticky top-0 z-30 bg-white border-b border-gray-200 px-3 py-2 flex items-center justify-between">
+        <div class="flex items-center gap-1.5 cursor-pointer" onclick="navigateToTab('feed')">
+          <div class="w-8 h-8 rounded-lg bg-fbBlue text-white flex items-center justify-center font-bold text-sm">
+            <i class="fa-solid fa-comment-sms"></i>
+          </div>
+          <span class="text-base font-bold text-fbBlue">SmsLite</span>
+        </div>
+        <button onclick="navigateToTab('profile')" class="text-sm font-bold text-gray-800 truncate max-w-[160px]" id="headerUserName">User</button>
+        <div class="flex items-center gap-1.5">
+          <span id="mainSyncBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-fbBlue font-semibold">Auth</span>
+          <button onclick="syncPostsFromCloud(true)" class="px-2 py-1 bg-gray-100 text-gray-800 rounded-lg text-[11px] font-semibold cursor-pointer">Sync</button>
+          <img id="navAvatar" src="" alt="Avatar" onclick="navigateToTab('profile')" class="w-8 h-8 rounded-full object-cover border-2 border-fbBlue cursor-pointer" />
+        </div>
+      </header>
+
+      <nav class="bg-white border-b border-gray-200 flex text-gray-500 text-sm">
+        <button id="tabBtnFeed" onclick="navigateToTab('feed')" class="flex-1 py-3 border-b-2 border-fbBlue text-fbBlue cursor-pointer"><i class="fa-solid fa-house"></i></button>
+        <button id="tabBtnProfile" onclick="navigateToTab('profile')" class="flex-1 py-3 border-b-2 border-transparent cursor-pointer"><i class="fa-solid fa-circle-user"></i></button>
+      </nav>
+
+      <main class="flex-1 p-3 pb-20 space-y-3">
+        <section id="viewFeed" class="space-y-3">
+          <div class="bg-white rounded-2xl p-3.5 border border-gray-200 post-shadow flex items-center gap-3">
+            <img id="composerAvatar" src="" alt="User" class="w-10 h-10 rounded-full object-cover border border-gray-200" />
+            <div onclick="openCreatePostModal()" class="flex-1 bg-[#F0F2F5] px-4 py-2.5 rounded-full text-xs text-gray-500 cursor-pointer">আপনার মনে কি আছে লিখুন...</div>
+            <button onclick="triggerGalleryPostUpload()" class="w-10 h-10 rounded-full bg-green-50 text-green-600 flex items-center justify-center cursor-pointer" title="ছবি">
+              <i class="fa-regular fa-image"></i>
+            </button>
+          </div>
+          <div id="feedPostsContainer" class="space-y-3"></div>
+        </section>
+
+        <section id="viewProfile" class="hidden space-y-3">
+          <div class="bg-white rounded-2xl p-4 border border-gray-200 space-y-3">
+            <div class="flex items-center gap-3">
+              <img id="profileAvatar" src="" alt="Profile" class="w-16 h-16 rounded-full object-cover border-2 border-fbBlue" />
+              <div class="min-w-0 flex-1">
+                <h2 id="profileName" class="text-base font-bold text-gray-900 truncate">User</h2>
+                <p id="profileEmail" class="text-xs text-gray-500 truncate"></p>
+                <p id="profileBio" class="text-xs text-gray-700 mt-1"></p>
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="openEditProfileModal()" class="flex-1 py-2 bg-gray-100 rounded-xl text-xs font-semibold cursor-pointer">প্রোফাইল এডিট</button>
+              <button onclick="logoutUser()" class="px-4 py-2 bg-red-50 text-red-600 rounded-xl text-xs font-semibold cursor-pointer">লগআউট</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <input id="postImageInput" type="file" accept="image/*" class="hidden" onchange="handlePostImageSelected(event)" />
+    <input id="avatarImageInput" type="file" accept="image/*" class="hidden" onchange="handleAvatarImageSelected(event)" />
+
+    <!-- CREATE POST MODAL -->
+    <div id="createPostModal" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center hidden p-4">
+      <div class="w-full max-w-[440px] bg-white rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-2">
+          <h3 class="text-sm font-bold">নতুন পোস্ট</h3>
+          <button onclick="closeCreatePostModal()" class="text-gray-400 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <textarea id="postContentInput" rows="3" placeholder="কী ভাবছেন?" class="w-full p-3 bg-[#F5F6F7] rounded-xl text-xs"></textarea>
+        <div id="postPreviewWrap" class="hidden relative">
+          <img id="postPreviewImg" src="" alt="Preview" class="w-full max-h-48 object-cover rounded-xl" />
+          <button type="button" onclick="clearPostDraft()" class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/70 text-white text-xs flex items-center justify-center cursor-pointer">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div class="flex justify-between items-center">
+          <button type="button" onclick="triggerGalleryPostUpload()" class="px-3 py-2 bg-gray-100 rounded-xl text-xs font-semibold cursor-pointer">ছবি নির্বাচন</button>
+          <button id="publishBtn" onclick="submitNewPost()" class="px-5 py-2 bg-fbBlue text-white rounded-xl text-xs font-semibold cursor-pointer">পোস্ট করুন</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- EDIT PROFILE MODAL -->
+    <div id="editProfileModal" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center hidden p-4">
+      <div class="w-full max-w-[440px] bg-white rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-2">
+          <h3 class="text-sm font-bold">প্রোফাইল এডিট</h3>
+          <button onclick="closeEditProfileModal()" class="text-gray-400 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="flex items-center gap-3">
+          <img id="editAvatarPreview" src="" alt="Avatar" class="w-14 h-14 rounded-full object-cover border" />
+          <button type="button" onclick="triggerAvatarGalleryUpload()" class="px-3 py-2 bg-gray-100 rounded-xl text-xs font-semibold cursor-pointer">অ্যাভাটার বদলান</button>
+        </div>
+        <input id="editNameInput" type="text" placeholder="নাম" class="w-full px-3 py-2 bg-[#F5F6F7] rounded-xl text-xs" />
+        <textarea id="editBioInput" rows="2" placeholder="বায়ো" class="w-full p-3 bg-[#F5F6F7] rounded-xl text-xs"></textarea>
+        <button onclick="saveProfileEdit()" class="w-full py-2.5 bg-fbBlue text-white rounded-xl text-xs font-semibold cursor-pointer">সংরক্ষণ</button>
+      </div>
+    </div>
+
+    <div id="toastBox" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-gray-900 text-white text-xs px-4 py-2 rounded-full hidden"></div>
+  </div>
+
+  <script>
+    const DEFAULT_SUPABASE_URL = '';
+    const DEFAULT_SUPABASE_ANON_KEY = '';
+    const DEFAULT_BUCKET = 'smslite-media';
+    const CFG_KEY = 'smslite_sb_cfg_v1';
+    const PROFILE_KEY = 'smslite_profile_meta_v1';
+    const DEFAULT_AVATAR = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#1877F2"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="#fff" font-size="36" font-family="sans-serif">S</text></svg>');
+
+    let sb = null;
+    let authMode = 'signin';
+    let currentUser = null;
+    let realtimeChannel = null;
+    let syncInFlight = false;
+    let deletingIds = new Set();
+    let draftPostBlob = null;
+    let draftAvatarUrl = '';
+    let posts = [];
+    let profileMeta = { name: 'SmsLite User', bio: '', avatar: DEFAULT_AVATAR };
+
+    const escapeHtml = (s = '') => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const isSafeUrl = (u = '') => typeof u === 'string' && (u.startsWith('https://') || u.startsWith('data:image/'));
+
+    function showToast(msg) {
+      const el = document.getElementById('toastBox');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add('hidden'), 2500);
+    }
+
+    function readConfig() {
+      const params = new URLSearchParams(window.location.search);
+      let saved = {};
+      try { saved = JSON.parse(sessionStorage.getItem(CFG_KEY) || '{}'); } catch (_) {}
+      return {
+        url: (params.get('sbUrl') || saved.url || DEFAULT_SUPABASE_URL || '').trim(),
+        key: (params.get('sbKey') || saved.key || DEFAULT_SUPABASE_ANON_KEY || '').trim(),
+        bucket: (params.get('sbBucket') || saved.bucket || DEFAULT_BUCKET || 'smslite-media').trim(),
+      };
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      const isSignUp = mode === 'signup';
+      document.getElementById('authName').classList.toggle('hidden', !isSignUp);
+      document.getElementById('authSubmitBtn').textContent = isSignUp ? 'সাইন আপ করুন' : 'লগইন করুন';
+      document.getElementById('modeSignInBtn').className = `flex-1 py-2 rounded-lg cursor-pointer ${!isSignUp ? 'bg-white text-fbBlue shadow-xs' : 'text-gray-600'}`;
+      document.getElementById('modeSignUpBtn').className = `flex-1 py-2 rounded-lg cursor-pointer ${isSignUp ? 'bg-white text-fbBlue shadow-xs' : 'text-gray-600'}`;
+    }
+
+    function loadProfileMeta(uid) {
+      try {
+        const all = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}');
+        if (uid && all[uid]) profileMeta = { ...profileMeta, ...all[uid] };
+      } catch (_) {}
+    }
+
+    function saveProfileMeta(uid) {
+      if (!uid) return;
+      try {
+        const all = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}');
+        all[uid] = profileMeta;
+        localStorage.setItem(PROFILE_KEY, JSON.stringify(all));
+      } catch (_) {}
+    }
+
+    async function initSupabase() {
+      const { url, key, bucket } = readConfig();
+      document.getElementById('cfgUrl').value = url;
+      document.getElementById('cfgKey').value = key;
+      document.getElementById('cfgBucket').value = bucket;
+
+      if (realtimeChannel && sb) {
+        try { await sb.removeChannel(realtimeChannel); } catch (_) {}
+        realtimeChannel = null;
+      }
+
+      if (!url.startsWith('https://') || key.length < 20 || !window.supabase?.createClient) {
+        sb = null;
+        currentUser = null;
+        syncUI();
+        return;
+      }
+
+      sb = window.supabase.createClient(url, key, {
+        auth: { persistSession: true, autoRefreshToken: true },
+      });
+
+      const { data: { session } } = await sb.auth.getSession();
+      currentUser = session?.user || null;
+      hydrateUserMeta();
+
+      sb.auth.onAuthStateChange((_event, sessionState) => {
+        currentUser = sessionState?.user || null;
+        hydrateUserMeta();
+        syncUI();
+        if (currentUser) {
+          syncPostsFromCloud(false);
+          subscribeRealtime();
+        }
+      });
+
+      syncUI();
+      if (currentUser) {
+        await syncPostsFromCloud(false);
+        subscribeRealtime();
+      }
+    }
+
+    function hydrateUserMeta() {
+      if (!currentUser) return;
+      loadProfileMeta(currentUser.id);
+      const metaName = currentUser.user_metadata?.full_name || currentUser.email?.split('@')[0] || 'SmsLite User';
+      profileMeta.name = profileMeta.name && profileMeta.name !== 'SmsLite User' ? profileMeta.name : metaName;
+      if (currentUser.user_metadata?.avatar_url && isSafeUrl(currentUser.user_metadata.avatar_url)) {
+        profileMeta.avatar = currentUser.user_metadata.avatar_url;
+      }
+    }
+
+    function applyRuntimeConfig() {
+      const url = document.getElementById('cfgUrl').value.trim();
+      const key = document.getElementById('cfgKey').value.trim();
+      const bucket = document.getElementById('cfgBucket').value.trim() || DEFAULT_BUCKET;
+      if (!url.startsWith('https://') || key.length < 20) return showToast('সঠিক Supabase URL ও Key দিন');
+      sessionStorage.setItem(CFG_KEY, JSON.stringify({ url, key, bucket }));
+      initSupabase();
+      showToast('Supabase Auth কনফিগ যুক্ত হয়েছে');
+    }
+
+    function clearRuntimeConfig() {
+      sessionStorage.removeItem(CFG_KEY);
+      initSupabase();
+      showToast('কনফিগ রিসেট হয়েছে');
+    }
+
+    async function handleAuthSubmit() {
+      if (!sb) return showToast('আগে Supabase URL ও Key কানেক্ট করুন');
+      const email = document.getElementById('authEmail').value.trim();
+      const password = document.getElementById('authPassword').value;
+      const fullName = document.getElementById('authName').value.trim();
+      if (!email || password.length < 6) return showToast('সঠিক ইমেইল ও ৬+ অক্ষরের পাসওয়ার্ড দিন');
+
+      const btn = document.getElementById('authSubmitBtn');
+      btn.disabled = true;
+      try {
+        if (authMode === 'signup') {
+          const { data, error } = await sb.auth.signUp({
+            email,
+            password,
+            options: { data: { full_name: fullName || email.split('@')[0] } },
+          });
+          if (error) throw error;
+          showToast(data.session ? 'অ্যাকাউন্ট তৈরি ও লগইন সফল' : 'ইমেইল ভেরিফিকেশন লিংক পাঠানো হয়েছে');
+        } else {
+          const { error } = await sb.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          showToast('লগইন সফল হয়েছে');
+        }
+      } catch (err) {
+        showToast(err?.message || 'Auth ব্যর্থ হয়েছে');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function logoutUser() {
+      if (realtimeChannel && sb) {
+        try { await sb.removeChannel(realtimeChannel); } catch (_) {}
+        realtimeChannel = null;
+      }
+      if (sb) await sb.auth.signOut();
+      currentUser = null;
+      posts = [];
+      syncUI();
+      showToast('লগআউট হয়েছে');
+    }
+
+    function compressFile(file, maxDim = 960, quality = 0.78) {
+      return new Promise((resolve, reject) => {
+        if (!file || !file.type.startsWith('image/')) return reject(new Error('Invalid image'));
+        const r = new FileReader();
+        r.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((blob) => {
+              if (!blob) return reject(new Error('Compression failed'));
+              resolve({ blob, dataUrl: canvas.toDataURL('image/jpeg', quality) });
+            }, 'image/jpeg', quality);
+          };
+          img.onerror = reject;
+          img.src = r.result;
+        };
+        r.onerror = reject;
+        r.readAsDataURL(file);
+      });
+    }
+
+    async function uploadUserFolderMedia(blob, folder) {
+      if (!sb || !currentUser?.id) throw new Error('লগইন প্রয়োজন');
+      const { bucket } = readConfig();
+      const fileName = folder === 'avatars' ? 'avatar.jpg' : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const path = `${folder}/${currentUser.id}/${fileName}`;
+      const { error } = await sb.storage.from(bucket).upload(path, blob, {
+        contentType: 'image/jpeg',
+        upsert: folder === 'avatars',
+      });
+      if (error) throw error;
+      const { data } = sb.storage.from(bucket).getPublicUrl(path);
+      if (!data?.publicUrl) throw new Error('Public URL পাওয়া যায়নি');
+      return folder === 'avatars' ? `${data.publicUrl}?t=${Date.now()}` : data.publicUrl;
+    }
+
+    function extractStoragePathFromPublicUrl(url = '', bucket = DEFAULT_BUCKET) {
+      if (!url || typeof url !== 'string' || !url.startsWith('https://')) return '';
+      try {
+        const u = new URL(url);
+        const marker = `/storage/v1/object/public/${bucket}/`;
+        const idx = u.pathname.indexOf(marker);
+        if (idx === -1) return '';
+        return decodeURIComponent(u.pathname.slice(idx + marker.length));
+      } catch (_) {
+        return '';
+      }
+    }
+
+    async function syncPostsFromCloud(notify = false) {
+      if (!sb || !currentUser || syncInFlight) return;
+      syncInFlight = true;
+      try {
+        const { data, error } = await sb.from('posts').select('*').order('created_at', { ascending: false }).limit(50);
+        if (error) throw error;
+        posts = Array.isArray(data) ? data : [];
+        renderFeed();
+        if (notify) showToast('পোস্ট সিঙ্ক হয়েছে');
+      } catch (_) {
+        if (notify) showToast('পোস্ট লোড করা যায়নি');
+      } finally {
+        syncInFlight = false;
+      }
+    }
+
+    function subscribeRealtime() {
+      if (!sb || !currentUser) return;
+      if (realtimeChannel) {
+        try { sb.removeChannel(realtimeChannel); } catch (_) {}
+      }
+      realtimeChannel = sb
+        .channel('smslite-posts-all-fixed')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, () => syncPostsFromCloud(false))
+        .subscribe();
+    }
+
+    function openCreatePostModal() { document.getElementById('createPostModal').classList.remove('hidden'); }
+    function closeCreatePostModal() { document.getElementById('createPostModal').classList.add('hidden'); }
+    function triggerGalleryPostUpload() { document.getElementById('postImageInput').click(); }
+    function triggerAvatarGalleryUpload() { document.getElementById('avatarImageInput').click(); }
+
+    function clearPostDraft() {
+      draftPostBlob = null;
+      document.getElementById('postPreviewImg').src = '';
+      document.getElementById('postPreviewWrap').classList.add('hidden');
+    }
+
+    async function handlePostImageSelected(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const { blob, dataUrl } = await compressFile(file, 960, 0.78);
+        draftPostBlob = blob;
+        document.getElementById('postPreviewImg').src = dataUrl;
+        document.getElementById('postPreviewWrap').classList.remove('hidden');
+        openCreatePostModal();
+      } catch (_) {
+        showToast('ছবি প্রসেস করা যায়নি');
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    async function handleAvatarImageSelected(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const { blob } = await compressFile(file, 320, 0.8);
+        const publicUrl = await uploadUserFolderMedia(blob, 'avatars');
+        draftAvatarUrl = publicUrl;
+        document.getElementById('editAvatarPreview').src = publicUrl;
+        if (document.getElementById('editProfileModal').classList.contains('hidden')) {
+          profileMeta.avatar = publicUrl;
+          await sb.auth.updateUser({ data: { avatar_url: publicUrl } });
+          saveProfileMeta(currentUser.id);
+          syncUI();
+          showToast('অ্যাভাটার আপডেট হয়েছে');
+        }
+      } catch (err) {
+        showToast(err?.message || 'অ্যাভাটার আপলোড ব্যর্থ');
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    function openEditProfileModal() {
+      draftAvatarUrl = profileMeta.avatar || DEFAULT_AVATAR;
+      document.getElementById('editAvatarPreview').src = draftAvatarUrl;
+      document.getElementById('editNameInput').value = profileMeta.name || '';
+      document.getElementById('editBioInput').value = profileMeta.bio || '';
+      document.getElementById('editProfileModal').classList.remove('hidden');
+    }
+
+    function closeEditProfileModal() { document.getElementById('editProfileModal').classList.add('hidden'); }
+
+    async function saveProfileEdit() {
+      if (!sb || !currentUser) return;
+      const name = document.getElementById('editNameInput').value.trim() || profileMeta.name;
+      const bio = document.getElementById('editBioInput').value.trim();
+      profileMeta.name = name;
+      profileMeta.bio = bio;
+      if (isSafeUrl(draftAvatarUrl)) profileMeta.avatar = draftAvatarUrl;
+      await sb.auth.updateUser({ data: { full_name: name, avatar_url: profileMeta.avatar } });
+      saveProfileMeta(currentUser.id);
+      closeEditProfileModal();
+      syncUI();
+      showToast('প্রোফাইল সংরক্ষিত হয়েছে');
+    }
+
+    async function submitNewPost() {
+      if (!sb || !currentUser) return showToast('লগইন প্রয়োজন');
+      const text = document.getElementById('postContentInput').value.trim();
+      if (!text && !draftPostBlob) return showToast('টেক্সট বা ছবি দিন');
+
+      const btn = document.getElementById('publishBtn');
+      btn.disabled = true;
+      try {
+        const imageUrl = draftPostBlob ? await uploadUserFolderMedia(draftPostBlob, 'posts') : '';
+        const { error } = await sb.from('posts').insert([{
+          user_id: currentUser.id,
+          author: profileMeta.name || currentUser.email,
+          text,
+          image_url: imageUrl,
+          likes: 0,
+        }]);
+        if (error) throw error;
+        clearPostDraft();
+        document.getElementById('postContentInput').value = '';
+        closeCreatePostModal();
+        await syncPostsFromCloud(false);
+        showToast('পোস্ট প্রকাশিত হয়েছে');
+      } catch (err) {
+        showToast(err?.message || 'পোস্ট প্রকাশ ব্যর্থ');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteOwnPost(postId) {
+      if (!sb || !currentUser?.id) return showToast('লগইন প্রয়োজন');
+      const key = String(postId);
+      if (deletingIds.has(key)) return;
+      const post = posts.find((p) => String(p.id) === key);
+      if (!post || post.user_id !== currentUser.id) {
+        return showToast('শুধুমাত্র নিজের পোস্ট ডিলিট করা যাবে');
+      }
+
+      deletingIds.add(key);
+      renderFeed();
+      try {
+        const { bucket } = readConfig();
+        const storagePath = extractStoragePathFromPublicUrl(post.image_url, bucket);
+        if (storagePath && storagePath.startsWith(`posts/${currentUser.id}/`)) {
+          const { error: storageErr } = await sb.storage.from(bucket).remove([storagePath]);
+          if (storageErr) showToast('Storage ছবি ডিলিট করা যায়নি; পোস্ট ডিলিট হচ্ছে');
+        }
+
+        const { error: dbErr } = await sb
+          .from('posts')
+          .delete()
+          .eq('id', post.id)
+          .eq('user_id', currentUser.id);
+        if (dbErr) throw dbErr;
+
+        posts = posts.filter((p) => String(p.id) !== key);
+        renderFeed();
+        showToast('পোস্ট ও ছবি মুছে ফেলা হয়েছে');
+      } catch (err) {
+        showToast(err?.message || 'পোস্ট ডিলিট ব্যর্থ হয়েছে');
+      } finally {
+        deletingIds.delete(key);
+        renderFeed();
+      }
+    }
+
+    async function likePost(id) {
+      const post = posts.find((p) => String(p.id) === String(id));
+      if (!post || !sb || !currentUser) return;
+      const nextLikes = (Number(post.likes) || 0) + 1;
+      post.likes = nextLikes;
+      renderFeed();
+      const { error } = await sb.from('posts').update({ likes: nextLikes }).eq('id', id);
+      if (error) showToast('লাইক আপডেট ব্যর্থ');
+    }
+
+    function navigateToTab(tab) {
+      document.getElementById('viewFeed').classList.toggle('hidden', tab !== 'feed');
+      document.getElementById('viewProfile').classList.toggle('hidden', tab !== 'profile');
+      document.getElementById('tabBtnFeed').className = `flex-1 py-3 border-b-2 cursor-pointer ${tab === 'feed' ? 'border-fbBlue text-fbBlue' : 'border-transparent text-gray-500'}`;
+      document.getElementById('tabBtnProfile').className = `flex-1 py-3 border-b-2 cursor-pointer ${tab === 'profile' ? 'border-fbBlue text-fbBlue' : 'border-transparent text-gray-500'}`;
+    }
+
+    function renderFeed() {
+      document.getElementById('feedPostsContainer').innerHTML = posts.map((p) => {
+        const isOwner = Boolean(currentUser?.id && p.user_id === currentUser.id);
+        const isDeleting = deletingIds.has(String(p.id));
+        return `
+          <article class="bg-white rounded-2xl p-3.5 border border-gray-200 post-shadow space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="font-bold text-xs text-gray-900">${escapeHtml(p.author)}</div>
+              ${isOwner ? `
+                <button ${isDeleting ? 'disabled' : ''} onclick="deleteOwnPost(${Number(p.id)})" class="text-[11px] text-red-600 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                  <i class="fa-regular fa-trash-can"></i><span>${isDeleting ? 'মুছছে...' : 'ডিলিট'}</span>
+                </button>
+              ` : ''}
+            </div>
+            ${p.text ? `<p class="text-xs text-gray-800 whitespace-pre-line">${escapeHtml(p.text)}</p>` : ''}
+            ${isSafeUrl(p.image_url) ? `<img src="${p.image_url}" alt="Post" class="w-full max-h-80 object-cover rounded-xl" />` : ''}
+            <button onclick="likePost(${Number(p.id)})" class="text-xs text-gray-600 hover:text-fbBlue flex items-center gap-1.5 cursor-pointer">
+              <i class="fa-regular fa-thumbs-up"></i><span>${Number(p.likes) || 0}</span>
+            </button>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function syncUI() {
+      const statusText = !sb ? 'Config Needed' : currentUser ? 'Auth Connected' : 'Sign In Required';
+      document.getElementById('syncBadge').textContent = statusText;
+      document.getElementById('mainSyncBadge').textContent = currentUser ? 'Auth' : 'Guest';
+      document.getElementById('authScreen').classList.toggle('hidden', Boolean(currentUser));
+      document.getElementById('mainApp').classList.toggle('hidden', !currentUser);
+
+      const avatar = isSafeUrl(profileMeta.avatar) ? profileMeta.avatar : DEFAULT_AVATAR;
+      ['navAvatar', 'composerAvatar', 'profileAvatar'].forEach((id) => { document.getElementById(id).src = avatar; });
+      document.getElementById('headerUserName').textContent = profileMeta.name || 'User';
+      document.getElementById('profileName').textContent = profileMeta.name || 'User';
+      document.getElementById('profileEmail').textContent = currentUser?.email || '';
+      document.getElementById('profileBio').textContent = profileMeta.bio || '';
+      renderFeed();
+    }
+
+    initSupabase();
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "ChatBC",
+  "description": "বাংলাদেশি মোবাইল-ফার্স্ট সোশ্যাল ফিড ও মেসেঞ্জার অ্যাপ — ফ্রি অ্যাকাউন্ট, অডিও কল, ভয়েস মেসেজ, ফ্রেন্ড রিকোয়েস্ট, রিয়েল-টাইম লাইক ও কমেন্ট এবং ডার্ক মোড।",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

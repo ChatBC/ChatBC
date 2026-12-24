@@ -1,0 +1,20 @@
+{
+  "name": "ChatBC",
+  "short_name": "ChatBC",
+  "description": "Mobile-first Bangla & English social feed, 24-hour stories, Messenger, voice messages, and audio calls.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F0F2F5",
+  "theme_color": "#1877F2",
+  "lang": "bn",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
